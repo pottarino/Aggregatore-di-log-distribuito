@@ -126,7 +126,7 @@ void manage_sigalrm(int sig) {
     // La funzione non è accessibile ai children perchè non chiamano alarm
     if (sig == SIGALRM) {
         // devo verificare la dimensione del file di log
-        FILE *filelog = fopen("log.txt", "a");
+        FILE *filelog = fopen("log.txt", "a"); // controllo che il file esista (se non c'è lo crea)
         if (filelog != NULL) {
             fclose(filelog);
             struct stat stats;
@@ -157,7 +157,7 @@ void manage_sigalrm(int sig) {
 }
 
 void manage_sigpipe(int sig, siginfo_t *info, void*other){
-    (void) other;
+    (void) other; //mi dava fastidio perchè segnato come inutilizzato, quindi no op per evitare il warning
     if(sig != SIGPIPE) return;
     uint32_t process_uid = (uint32_t) info->si_value.sival_int;
         FILE *log_file = fopen("log.txt", "a"); //apro il log file
@@ -207,23 +207,25 @@ void child_behaviour(int client_sd){
     sigemptyset(&sa.sa_mask);
     sigaction(SIGPIPE, &sa, NULL);
 
+    //ciclo per leggere messaggi: quando il client chiude la connessione read_message ritorna -1
+
     while(read_message((void *)&msg, client_sd, sizeof(MESSAGE)) == 0){ // gestiamo la lettura
 
-        if(uid == 0) uid = ntohl(msg.uid);
-        else if(uid != ntohl(msg.uid)) {
+        if(uid == 0) uid = ntohl(msg.uid); // se non abbiamo mai letto l'uid, lo facciamo
+        else if(uid != ntohl(msg.uid)) { // se l'uid è cambiato rispetto a prima, chiudiamo la connessione
             printf("Trovato e chiuso produttore malevolo\n");
-            send_sigpipe(uid);
+            send_sigpipe(uid); // mandiamo sigpipe
             close(client_sd);
             exit(-1);
         }
 
-        dato = (int32_t) ntohl((uint32_t) msg.dato);
+        dato = (int32_t) ntohl((uint32_t) msg.dato); //leggiamo il dato passandolo a ntohl come uint32_t e riconvertiamo a int
         FILE *log_file = fopen("log.txt", "a"); //apro il log file
-        if(log_file == NULL) exit(-1);
+        if(log_file == NULL) exit(-1); // se c'è stato errore chiudiamo
         file_descriptor = fileno(log_file); //prendo il file descriptor
         flock(file_descriptor, LOCK_EX); //faccio il lock
         timestampCorrente = time(NULL); // prendo il timestamp
-        tempoLocale = localtime(&timestampCorrente);
+        tempoLocale = localtime(&timestampCorrente); //trasformo il local time
         strftime(timeStamp, sizeof(timeStamp), "%d/%m/%Y - %H:%M:%S", tempoLocale);
         fprintf(log_file, "[%s, %u, %d]\n", timeStamp, uid, dato); //scrivo su file
         fflush(log_file); //faccio flush per svuotare il buffer di fprintf
@@ -232,13 +234,13 @@ void child_behaviour(int client_sd){
     }
     send_sigpipe(uid);
     // Genero la SIGPIPE perchè la chiamata è chiusa
-    close(client_sd); //è ridondante perchè già viene chiusa con la exit
+    close(client_sd); //è ridondante perchè già viene chiusa con la exit, ma la manteniamo esplicita.
     exit(0); // il figlio non deve ricominciare il loop del padre
 }
 
 void send_sigpipe(uint32_t uid){
-    union sigval s;
-    s.sival_int = uid;
+    union sigval s; //creiamo sigval
+    s.sival_int = uid; //per mandare l'uid come informazione
     sigqueue(getpid(), SIGPIPE, s); // mando a me stesso sigpipe
 }
 
@@ -246,8 +248,8 @@ int read_message(void* buffer, int file_descriptor, int byte_mancanti){
     int byte_letti = 0;
     int r;
     while(byte_letti < byte_mancanti){
-        r = read(file_descriptor, (char*) buffer + byte_letti, byte_mancanti - byte_letti);
-        if (r <= 0) return -1;
+        r = read(file_descriptor, (char*) buffer + byte_letti, byte_mancanti - byte_letti); //bloccante
+        if (r <= 0) return -1; //se ritorna 0 (end of file) la connessione è terminata, se ritorna -1 c'è stato un errore
         byte_letti += r;
     }
     return 0;
@@ -279,7 +281,7 @@ struct sockaddr_in initialize_socket(struct in_addr indirizzo, in_port_t porta, 
         exit(-1);
     }
 
-    if (listen(sd, MAX_QUEUED) == -1) { //gestione errori
+    if (listen(sd, MAX_QUEUED) == -1) { //metto il server descriptor in ascolto con max_queued connessioni
         perror("Errore socket listen");
         exit(-1);
     }
